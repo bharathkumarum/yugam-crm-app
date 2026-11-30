@@ -10,6 +10,8 @@ import android.content.Context;
 /**
  * Every 15 minutes (and once shortly after each call):
  * sends calls that were missed, uploads new recordings, checks property matches.
+ * No internet condition is set on purpose: that would need an extra permission on
+ * Android 14+. If there is no internet, the sync simply tries again next time.
  */
 public class SyncJobService extends JobService {
 
@@ -21,17 +23,21 @@ public class SyncJobService extends JobService {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                runAll(getApplicationContext());
-                jobFinished(params, false);
+                try {
+                    runAll(getApplicationContext());
+                } catch (Exception ignored) {
+                } finally {
+                    jobFinished(params, false);
+                }
             }
         }).start();
         return true;
     }
 
     static void runAll(Context c) {
-        CallSync.syncNow(c);
-        CallSync.processRecordings(c);
-        CallSync.checkAlerts(c);
+        try { CallSync.syncNow(c); } catch (Exception ignored) { }
+        try { CallSync.processRecordings(c); } catch (Exception ignored) { }
+        try { CallSync.checkAlerts(c); } catch (Exception ignored) { }
     }
 
     @Override
@@ -40,26 +46,30 @@ public class SyncJobService extends JobService {
     }
 
     static void schedule(Context c) {
-        JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        if (js == null) return;
-        if (js.getPendingJob(JOB_ID) != null) return;
-        JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(c, SyncJobService.class))
-                .setPeriodic(15 * 60 * 1000L)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPersisted(true)
-                .build();
-        js.schedule(job);
+        try {
+            JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null || js.getPendingJob(JOB_ID) != null) return;
+            JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(c, SyncJobService.class))
+                    .setPeriodic(15 * 60 * 1000L)
+                    .setPersisted(true)
+                    .build();
+            js.schedule(job);
+        } catch (Exception ignored) {
+            // never let a background job stop the app from opening
+        }
     }
 
     /** Runs once in about a minute — the phone's recorder needs a moment to save the recording. */
     static void scheduleSoon(Context c) {
-        JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        if (js == null) return;
-        JobInfo job = new JobInfo.Builder(JOB_SOON, new ComponentName(c, SyncJobService.class))
-                .setMinimumLatency(60 * 1000L)
-                .setOverrideDeadline(5 * 60 * 1000L)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .build();
-        js.schedule(job);
+        try {
+            JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return;
+            JobInfo job = new JobInfo.Builder(JOB_SOON, new ComponentName(c, SyncJobService.class))
+                    .setMinimumLatency(60 * 1000L)
+                    .setOverrideDeadline(5 * 60 * 1000L)
+                    .build();
+            js.schedule(job);
+        } catch (Exception ignored) {
+        }
     }
 }
